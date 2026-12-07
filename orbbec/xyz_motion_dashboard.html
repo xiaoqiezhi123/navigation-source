@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XYZ四项对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#25394d;font:14px system-ui,"Noto Sans CJK SC",sans-serif}.page{max-width:1450px;margin:20px auto;padding:0 18px}h1{font-size:22px;margin:0 0 14px}.bar,.legend{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:10px 0}select,button{font:inherit;padding:6px 10px;border:1px solid #cdd6e0;background:#fff;border-radius:5px;color:inherit}button,.legend label{cursor:pointer}.legend label{display:flex;align-items:center;gap:5px}.legend i{width:17px;height:3px;display:inline-block}.note{font-size:12px;line-height:1.7;color:#687c8f}.notice{margin:8px 0;color:#925a18;min-height:20px}table{border-collapse:collapse;width:100%;max-width:1000px;background:white;margin:8px 0;font-variant-numeric:tabular-nums}td,th{padding:5px 10px;border-bottom:1px solid #e4eaf0;text-align:right}td:first-child,th:first-child{text-align:left}th{font-weight:500;color:#65798d}.group{background:#fff;border:1px solid #dce3eb;border-radius:7px;margin:10px 0;padding:8px}canvas{display:block;width:100%;height:225px;touch-action:none;cursor:crosshair}a{color:#246ba9}@media(max-width:650px){.page{padding:0 7px}table{font-size:12px}td,th{padding:5px}canvas{height:220px}}
+h2{font-size:18px;margin:24px 0 8px}.raw-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}.raw-grid canvas{height:190px}@media(max-width:750px){.raw-grid{grid-template-columns:1fr}}
+</style>
+<div class="page"><h1>XYZ四项对照</h1>
+<div class="bar"><label>日志 <select id="run"></select></label><label>行进段 <select id="stage"></select></label><button id="reset">恢复全程</button><span class="note">横轴：时间（秒） · 纵轴：位置变化（米）</span></div>
+<div id="legend" class="legend"></div><div id="notice" class="note notice"></div>
+<div id="frame" class="note">移动鼠标查看同一帧的12个数值</div>
+<div id="guard-status" class="note">定位模式：移动鼠标查看</div>
+<table><thead><tr><th>数据</th><th>X / m</th><th>Y / m</th><th>Z / m</th></tr></thead><tbody id="values"></tbody></table>
+<div id="charts"></div>
+<p class="note">滚轮缩放、拖动选择时间范围，双击恢复。点击图例可隐藏曲线。所有图共用时间轴。<br>
+历史先验通过权重约束上一帧状态可以调整多少，没有固定的位置调整上限。紫线显示本帧联合求解中“上一帧位置相对先验中心的实际修正量”；接近0也不代表先验没有作用。图像、IMU、最终输出显示本帧位移，四条不能相加。<br>
+位移换算到rig原点并使用已锚定地图XYZ轴，当前高度方向为−Y。视觉对照共用系统路标与初值。缺失、未初始化或失败的数据留空；旧日志没有记录的先验不补造。CSV在旁边的“XYZ位移数据”目录。</p>
+<h2>IMU原始六轴</h2>
+<p class="note">IMU自身坐标系：加速度AX/AY/AZ（m/s²，保留重力），角速度GX/GY/GZ（rad/s）。不去偏置、不旋转坐标、不平滑。按各自采样时间绘图；悬停显示附近真实样本，超过50ms则留空。</p>
+<table><thead><tr><th>原始数据</th><th>X</th><th>Y</th><th>Z</th><th>采样时间 / s</th></tr></thead><tbody id="raw-values"></tbody></table>
+<div id="raw-frame" class="note">移动鼠标查看原始样本时间戳</div>
+<div id="raw-charts" class="raw-grid"></div></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+'use strict';
+const DATA=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id);
+const names=DATA.series;
+const colors=['#2d78ca','#d99525','#9163b8','#188568'],enabled=[true,true,true,true],canvases=[],cells=[],rawCanvases=[],rawCells=[];
+const finite=v=>v!==null&&Number.isFinite(v),fmt=v=>finite(v)?v.toFixed(6):'缺测';
+let run=DATA.runs[0],points=[],guardRows=[],raw={acceleration:[],gyro:[]},full=[0,1],range=[0,1],cursor=null,drag=null,pending=false;
+function schedule(){if(!pending){pending=true;requestAnimationFrame(()=>{pending=false;drawAll();});}}
+for(let j=0;j<4;j++){
+ const label=document.createElement('label'),check=document.createElement('input'),swatch=document.createElement('i');check.type='checkbox';check.checked=true;swatch.style.background=colors[j];label.append(check,swatch,document.createTextNode(names[j]));check.onchange=()=>{enabled[j]=check.checked;schedule();};$('legend').appendChild(label);
+ const tr=document.createElement('tr'),title=document.createElement('td');title.textContent=names[j];title.style.color=colors[j];tr.appendChild(title);const row=[];for(let a=0;a<3;a++){const cell=document.createElement('td');cell.textContent='—';tr.appendChild(cell);row.push(cell);}cells.push(row);$('values').appendChild(tr);
+}
+for(let a=0;a<3;a++){const div=document.createElement('div'),c=document.createElement('canvas');div.className='group';c.setAttribute('aria-label','XYZ'[a]+'方向四项数据');div.appendChild(c);$('charts').appendChild(div);canvases.push(c);}
+for(const name of ['加速度 / m/s²','角速度 / rad/s']){const tr=document.createElement('tr'),title=document.createElement('td');title.textContent=name;tr.appendChild(title);const row=[];for(let i=0;i<4;i++){const cell=document.createElement('td');cell.textContent='—';tr.appendChild(cell);row.push(cell);}rawCells.push(row);$('raw-values').appendChild(tr);}
+for(let a=0;a<3;a++)for(const kind of ['acceleration','gyro']){const div=document.createElement('div'),c=document.createElement('canvas');div.className='group';c.setAttribute('aria-label',(kind==='acceleration'?'原始加速度 A':'原始角速度 G')+'XYZ'[a]);div.appendChild(c);$('raw-charts').appendChild(div);rawCanvases.push({canvas:c,kind,axis:a});}
+DATA.runs.forEach((r,i)=>{const o=document.createElement('option');o.value=i;o.textContent=r.name;$('run').appendChild(o);});
+function selectRun(){run=DATA.runs[Number($('run').value)];$('stage').replaceChildren();const all=document.createElement('option');all.value='';all.textContent='全程';$('stage').appendChild(all);for(const s of run.stages){const o=document.createElement('option');o.value=s.key;o.textContent=s.label;$('stage').appendChild(o);}$('notice').textContent=(run.warnings||[]).join('；');selectStage();}
+function selectStage(){const stage=$('stage').value;points=run.points.filter(p=>!stage||p[13]===stage);guardRows=(run.guard||[]).filter(p=>!stage||p[7]===stage);for(const kind of ['acceleration','gyro'])raw[kind]=(run.raw_imu?.[kind]||[]).filter(p=>!stage||p[4]===stage);const streams=[points,raw.acceleration,raw.gyro].filter(s=>s.length);full=streams.length?[Math.min(...streams.map(s=>s[0][0])),Math.max(...streams.map(s=>s[s.length-1][0]))]:[0,1];if(full[1]<=full[0])full[1]=full[0]+1;reset();}
+function reset(){range=[...full];cursor=null;for(const row of [...cells,...rawCells])for(const c of row)c.textContent='—';$('frame').textContent='移动鼠标查看同一帧的12个数值';$('raw-frame').textContent='移动鼠标查看原始样本时间戳';$('guard-status').textContent=guardRows.length?'定位模式：移动鼠标查看':'旧日志未记录导航保护模式';schedule();}
+function at(c,e){const r=c.getBoundingClientRect(),q=Math.max(0,Math.min(1,(e.clientX-r.left-78)/(r.width-103)));return range[0]+q*(range[1]-range[0]);}
+function nearest(data,t,limit){if(!data.length)return null;let l=0,r=data.length-1;while(l<r){const m=(l+r)>>1;if(data[m][0]<t)l=m+1;else r=m;}const p=l&&Math.abs(data[l-1][0]-t)<Math.abs(data[l][0]-t)?data[l-1]:data[l];return Math.abs(p[0]-t)<=limit?p:null;}
+function drawPlot(canvas,visible,series,title,selected,isRaw=false){
+  const w=canvas.clientWidth,h=canvas.clientHeight,dpr=window.devicePixelRatio||1;canvas.width=w*dpr;canvas.height=h*dpr;const c=canvas.getContext('2d');c.scale(dpr,dpr);
+  const L=78,R=w-25,T=29,B=h-35,x=t=>L+(t-range[0])/(range[1]-range[0])*(R-L);let lo=isRaw?Infinity:0,hi=isRaw?-Infinity:0,count=0;
+  for(const p of visible)for(const s of series)if(finite(p[s.key])){lo=Math.min(lo,p[s.key]);hi=Math.max(hi,p[s.key]);count++;}
+  if(!count){lo=hi=0;}
+  if(hi-lo<1e-7){lo-=.001;hi+=.001;}const pad=(hi-lo)*.08;lo-=pad;hi+=pad;const y=v=>T+(hi-v)/(hi-lo)*(B-T);
+  c.fillStyle='#25394d';c.textAlign='left';c.font='14px system-ui';c.fillText(title,L,18);c.font='11px system-ui';
+  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,yy=y(v),t=range[0]+(range[1]-range[0])*k/4;c.strokeStyle='#e6edf3';c.beginPath();c.moveTo(L,yy);c.lineTo(R,yy);c.stroke();c.fillStyle='#6b8093';c.textAlign='right';c.fillText(v!==0&&Math.abs(v)<.001?v.toExponential(1):v.toFixed(3),L-8,yy+4);c.textAlign='center';c.fillText(t.toFixed(2),x(t),B+18);}
+  c.textAlign='right';c.fillText('时间 / s',R,h-2);c.save();c.beginPath();c.rect(L,T,R-L,B-T);c.clip();
+  for(const s of series){const key=s.key;c.strokeStyle=s.color;c.lineWidth=s.width||1.2;c.beginPath();let last=null;
+   const segment=p=>isRaw?p[4].split(':')[0]:p[13];
+   for(const p of visible){if(!finite(p[key])){last=null;continue;}if(!last||segment(p)!==segment(last)||p[0]-last[0]>(isRaw ? .05 : .5))c.moveTo(x(p[0]),y(p[key]));else c.lineTo(x(p[0]),y(p[key]));last=p;}c.stroke();
+   if(selected&&finite(selected[key])){c.fillStyle=s.color;c.beginPath();c.arc(x(selected[0]),y(selected[key]),3,0,Math.PI*2);c.fill();}
+  }
+  if(selected){c.strokeStyle='#687d9088';c.setLineDash([3,3]);c.beginPath();c.moveTo(x(selected[0]),T);c.lineTo(x(selected[0]),B);c.stroke();c.setLineDash([]);}c.restore();
+  if(!count){c.fillStyle='#8497a8';c.textAlign='center';c.fillText('该时段无可用数据',(L+R)/2,(T+B)/2);}
+}
+function drawAll(){
+ const view=data=>data.filter(p=>p[0]>=range[0]&&p[0]<=range[1]),selected=cursor===null?null:nearest(points,cursor,.1),visible=view(points);
+ for(let a=0;a<3;a++){const series=colors.map((color,j)=>({color,key:1+j*3+a,width:j===3?1.8:1.2})).filter((s,j)=>enabled[j]);drawPlot(canvases[a],visible,series,'XYZ'[a]+' / m',selected);}
+ const selectedRaw={},visibleRaw={};
+ if(cursor!==null&&guardRows.length){const g=nearest(guardRows,selected?selected[0]:cursor,.1);$('guard-status').textContent=g?'定位模式：'+(['视觉准备','视觉＋IMU','IMU接管','需要准备IMU'][g[1]]||g[1])+'　参数来源：'+(['未初始化','正常初始化','静态粗初始化','历史参数'][g[2]]||g[2])+'　视觉速度 '+fmt(g[5])+' m/s　角速度 '+fmt(g[6])+' rad/s　恢复计数 '+g[4]+'　原因 '+(['正常','视觉跳变','视觉求解失败','IMU不可用','等待稳定','联合结果拒绝','传播时长上限'][g[3]]||g[3]):'附近没有保护状态记录';}
+ for(const [i,kind] of ['acceleration','gyro'].entries()){visibleRaw[kind]=view(raw[kind]);const p=cursor===null?null:nearest(raw[kind],cursor,.05);selectedRaw[kind]=p;for(let a=0;a<3;a++)rawCells[i][a].textContent=cursor===null?'—':fmt(p?.[1+a]);rawCells[i][3].textContent=p?p[0].toFixed(6):cursor===null?'—':'缺测';}
+ for(const item of rawCanvases){const accel=item.kind==='acceleration';drawPlot(item.canvas,visibleRaw[item.kind],[{key:1+item.axis,color:accel?colors[0]:colors[1]}],(accel?'加速度 A':'角速度 G')+'XYZ'[item.axis]+(accel?' / m/s²':' / rad/s'),selectedRaw[item.kind],true);}
+ if(cursor!==null){$('frame').textContent='光标 '+cursor.toFixed(3)+' s　'+(selected?'帧时间 '+selected[0].toFixed(3)+' s　图像时间戳 '+selected[14]:'附近无融合帧');for(let j=0;j<4;j++)for(let a=0;a<3;a++)cells[j][a].textContent=fmt(selected?.[1+j*3+a]);$('raw-frame').textContent='原始时间戳 ns：加速度 '+(selectedRaw.acceleration?.[5]||'缺测')+'；角速度 '+(selectedRaw.gyro?.[5]||'缺测');}
+}
+for(const c of [...canvases,...rawCanvases.map(p=>p.canvas)]){c.onpointermove=e=>{if(drag!==null)return;cursor=at(c,e);schedule();};c.onpointerdown=e=>{drag=at(c,e);c.setPointerCapture(e.pointerId);};c.onpointerup=e=>{const t=at(c,e);if(drag!==null&&Math.abs(t-drag)>(range[1]-range[0])*.015)range=[Math.min(t,drag),Math.max(t,drag)];drag=null;cursor=t;schedule();};c.onpointercancel=()=>{drag=null;};c.ondblclick=reset;c.addEventListener('wheel',e=>{e.preventDefault();const t=at(c,e),factor=e.deltaY>0?1.25:.8,span=Math.max(.0001,(range[1]-range[0])*factor);if(span>=full[1]-full[0])range=[...full];else{const l=Math.max(full[0],Math.min(full[1]-span,t-(t-range[0])*factor));range=[l,l+span];}schedule();},{passive:false});new ResizeObserver(schedule).observe(c);}
+$('run').onchange=selectRun;$('stage').onchange=selectStage;$('reset').onclick=reset;selectRun();
+</script></html>

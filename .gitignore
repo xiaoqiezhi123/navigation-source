@@ -1,0 +1,50 @@
+# === Python ===
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.venv_navside/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# === 编辑器/合并备份 ===
+*.orig
+*.bak
+*.bak-*
+
+# === 编译产物 / 原生库（体积大，不入库） ===
+*.so
+*.a
+*.o
+*.obj
+build/
+dist/
+*.egg
+
+# === SLAM 运行数据 / 地图 ===
+*.rrd
+*.mdb
+*.lmdb
+
+# === 日志 ===
+*.log
+logs/
+Log/
+*.jsonl
+*.csv
+
+# === 归档包 ===
+*.tar.gz
+*.zip
+*.tar
+*.gz
+
+# === 3D 模型资源（体积大） ===
+asset/
+Navside-9.1/asset/
+
+# === 本机路径/环境 ===
+*.env
+.env
+.DS_Store
