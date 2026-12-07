@@ -122,3 +122,4 @@ bash /home/amov/cuVSLAM-finally3-1028/版本切换/收集本次测试日志.sh
 3. **GIL 冻结**：cuVSLAM 绑定不释放 GIL，track() 卡顿时监控/位姿发送会一起冻结（放大断流危害，待修）。
 4. **ptrace 限制**：诊断抓栈需 diag 脚本的 `_allow_ptrace()` 声明（跨终端 gdb 附加）。
 5. 换地图/换相机器必须同步改 yaml 的 ref_map / map_package / 相机串号，并重新选点。
+6. 机器人本体常出现关节掉电问题 目前还在排查
